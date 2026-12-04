@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Gradle build & test (JDK 21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Gradle 의존성·래퍼 캐시. main 브랜치 실행만 캐시를 쓰고(저장), PR 은 읽기만 한다.
+      - uses: gradle/actions/setup-gradle@v6
+
+      # test + bootJar 까지. Docker 가 있는 runner 에서는 Testcontainers(PostgreSQL·Redis) 테스트도 함께 돈다.
+      - name: Build and test
+        run: ./gradlew build --no-daemon
+
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-report
+          path: backend/build/reports/tests/test
+          retention-days: 7
