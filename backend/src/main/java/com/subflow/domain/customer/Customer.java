@@ -11,6 +11,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.AccessLevel;
@@ -24,7 +25,9 @@ import lombok.NoArgsConstructor;
  * 이메일은 중복 가입 방지를 위해 유니크 제약을 갖는다.
  */
 @Entity
-@Table(name = "customers")
+@Table(name = "customers", uniqueConstraints = {
+        @UniqueConstraint(name = "uk_customers_project_email", columnNames = {"project_id", "email"}),
+        @UniqueConstraint(name = "uk_customers_project_external_key", columnNames = {"project_id", "external_key"})})
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Customer extends BaseTimeEntity {
@@ -40,14 +43,14 @@ public class Customer extends BaseTimeEntity {
     @JoinColumn(name = "project_id")
     private Project project;
 
-    @Column(name = "email", nullable = false, length = 255, unique = true)
+    @Column(name = "email", nullable = false, length = 255)
     private String email;
 
     @Column(name = "name", nullable = false, length = 100)
     private String name;
 
     /** 외부 서비스의 사용자 키. 없으면 null(유니크 제약은 NULL을 허용). */
-    @Column(name = "external_key", length = 100, unique = true)
+    @Column(name = "external_key", length = 100)
     private String externalKey;
 
     private Customer(String email, String name, String externalKey) {

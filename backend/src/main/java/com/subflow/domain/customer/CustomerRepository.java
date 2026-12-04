@@ -10,4 +10,12 @@ public interface CustomerRepository extends JpaRepository<Customer, Long> {
     Optional<Customer> findByExternalKey(String externalKey);
 
     boolean existsByEmail(String email);
+
+    boolean existsByEmailAndProjectId(String email, Long projectId);
+
+    boolean existsByEmailAndProjectIsNull(String email);
+
+    boolean existsByExternalKeyAndProjectId(String externalKey, Long projectId);
+
+    boolean existsByExternalKeyAndProjectIsNull(String externalKey);
 }

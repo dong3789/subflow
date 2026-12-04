@@ -134,6 +134,36 @@ class PostgresBootIntegrationTest {
         assertThat(succeeded).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("프로젝트 격리(PostgreSQL): 다른 프로젝트 리소스는 404, 같은 플랜 코드·이메일은 프로젝트마다 쓸 수 있다 (V4 인덱스)")
+    @SuppressWarnings("unchecked")
+    void projectIsolationOnRealPostgres() {
+        String keyA = (String) ((Map<String, Object>) post("/api/v1/projects", Map.of("name", "iso-a"),
+                Map.of("X-Admin-Key", ADMIN_KEY), HttpStatus.CREATED)).get("apiKey");
+        String keyB = (String) ((Map<String, Object>) post("/api/v1/projects", Map.of("name", "iso-b"),
+                Map.of("X-Admin-Key", ADMIN_KEY), HttpStatus.CREATED)).get("apiKey");
+        Map<String, Object> planBody = Map.of("code", "ISO_PLAN", "name", "격리", "amount", 1000,
+                "billingCycle", "MONTHLY", "trialDays", 0);
+        Map<String, Object> customerBody = Map.of("email", "iso@example.com", "name", "격리 고객");
+
+        Map<String, Object> planA = (Map<String, Object>) post("/api/v1/plans", planBody,
+                Map.of("X-Api-Key", keyA), HttpStatus.CREATED);
+        post("/api/v1/customers", customerBody, Map.of("X-Api-Key", keyA), HttpStatus.CREATED);
+        // 같은 코드·이메일을 다른 프로젝트가 쓸 수 있다
+        post("/api/v1/plans", planBody, Map.of("X-Api-Key", keyB), HttpStatus.CREATED);
+        post("/api/v1/customers", customerBody, Map.of("X-Api-Key", keyB), HttpStatus.CREATED);
+        // 같은 프로젝트 안에서는 409
+        assertThat(exchange(HttpMethod.POST, "/api/v1/plans", planBody, Map.of("X-Api-Key", keyA)).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(exchange(HttpMethod.POST, "/api/v1/customers", customerBody, Map.of("X-Api-Key", keyB))
+                .getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        // B 는 A 의 플랜을 볼 수 없다
+        assertThat(exchange(HttpMethod.GET, "/api/v1/plans/" + planA.get("id"), null, Map.of("X-Api-Key", keyB))
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(exchange(HttpMethod.GET, "/api/v1/plans/" + planA.get("id"), null, Map.of("X-Api-Key", keyA))
+                .getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
     private Object post(String path, Object body, Map<String, String> headers, HttpStatus expected) {
         ResponseEntity<Map> response = rest.exchange(path, HttpMethod.POST, entity(body, headers), Map.class);
         assertThat(response.getStatusCode()).as("POST %s -> %s", path, response.getBody()).isEqualTo(expected);

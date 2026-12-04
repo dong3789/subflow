@@ -22,25 +22,28 @@ import org.springframework.web.bind.annotation.RestController;
 public class CustomerController {
 
     private final CustomerService customerService;
+    private final ProjectScope projectScope;
 
-    public CustomerController(CustomerService customerService) {
+    public CustomerController(CustomerService customerService, ProjectScope projectScope) {
         this.customerService = customerService;
+        this.projectScope = projectScope;
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public CustomerResponse register(@Valid @RequestBody CreateCustomerRequest request) {
         return CustomerResponse.of(customerService.register(request.email(), request.name(),
-                request.externalKey(), request.projectId()));
+                request.externalKey(), projectScope.resolveForCreate(request.projectId())));
     }
 
     @GetMapping("/{customerId}")
     public CustomerResponse get(@PathVariable Long customerId) {
-        return CustomerResponse.of(customerService.get(customerId));
+        return CustomerResponse.of(owned(customerId));
     }
 
     @GetMapping("/{customerId}/billing-keys")
     public List<BillingKeyResponse> billingKeys(@PathVariable Long customerId) {
+        owned(customerId);
         return customerService.billingKeys(customerId).stream().map(BillingKeyResponse::of).toList();
     }
 
@@ -48,7 +51,14 @@ public class CustomerController {
     @ResponseStatus(HttpStatus.CREATED)
     public BillingKeyResponse registerBillingKey(@PathVariable Long customerId,
                                                  @Valid @RequestBody RegisterBillingKeyRequest request) {
+        owned(customerId);
         return BillingKeyResponse.of(customerService.registerBillingKey(customerId,
                 request.pgProvider(), request.billingKeyToken(), request.cardLast4()));
+    }
+
+    private com.subflow.domain.customer.Customer owned(Long customerId) {
+        com.subflow.domain.customer.Customer customer = customerService.get(customerId);
+        projectScope.assertOwns(customer.getProject(), "고객", customerId);
+        return customer;
     }
 }

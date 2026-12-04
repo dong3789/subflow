@@ -30,8 +30,21 @@ public class CustomerService {
 
     @Transactional
     public Customer register(String email, String name, String externalKey, Long projectId) {
-        if (customerRepository.existsByEmail(email == null ? "" : email.trim().toLowerCase())) {
+        String normalizedEmail = email == null ? "" : email.trim().toLowerCase();
+        boolean emailTaken = projectId == null
+                ? customerRepository.existsByEmailAndProjectIsNull(normalizedEmail)
+                : customerRepository.existsByEmailAndProjectId(normalizedEmail, projectId);
+        if (emailTaken) {
             throw BusinessException.conflict("CUSTOMER_EMAIL_DUPLICATED", "이미 가입된 이메일입니다: " + email);
+        }
+        if (externalKey != null && !externalKey.isBlank()) {
+            boolean keyTaken = projectId == null
+                    ? customerRepository.existsByExternalKeyAndProjectIsNull(externalKey)
+                    : customerRepository.existsByExternalKeyAndProjectId(externalKey, projectId);
+            if (keyTaken) {
+                throw BusinessException.conflict("CUSTOMER_EXTERNAL_KEY_DUPLICATED",
+                        "이미 등록된 외부 고객 키입니다: " + externalKey);
+            }
         }
         Project project = projectId == null ? null : projectRepository.findById(projectId)
                 .orElseThrow(() -> new EntityNotFoundException("프로젝트", projectId));
