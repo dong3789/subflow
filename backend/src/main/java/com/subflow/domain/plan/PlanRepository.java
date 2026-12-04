@@ -10,5 +10,13 @@ public interface PlanRepository extends JpaRepository<Plan, Long> {
 
     boolean existsByCode(String code);
 
+    boolean existsByCodeAndProjectId(String code, Long projectId);
+
+    boolean existsByCodeAndProjectIsNull(String code);
+
+    List<Plan> findAllByProjectId(Long projectId);
+
+    List<Plan> findAllByProjectIdAndActiveTrueOrderByAmountAsc(Long projectId);
+
     List<Plan> findAllByActiveTrueOrderByAmountAsc();
 }

@@ -16,6 +16,8 @@ import com.subflow.domain.subscription.EffectiveMode;
 import com.subflow.domain.subscription.Subscription;
 import com.subflow.service.BillingExecutionService;
 import com.subflow.service.BillingReason;
+import com.subflow.service.CustomerService;
+import com.subflow.service.PlanService;
 import com.subflow.service.SubscriptionLifecycleService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -43,11 +45,19 @@ public class SubscriptionController {
 
     private final SubscriptionLifecycleService lifecycleService;
     private final BillingExecutionService billingExecutionService;
+    private final CustomerService customerService;
+    private final PlanService planService;
+    private final ProjectScope projectScope;
 
     public SubscriptionController(SubscriptionLifecycleService lifecycleService,
-                                  BillingExecutionService billingExecutionService) {
+                                  BillingExecutionService billingExecutionService,
+                                  CustomerService customerService, PlanService planService,
+                                  ProjectScope projectScope) {
         this.lifecycleService = lifecycleService;
         this.billingExecutionService = billingExecutionService;
+        this.customerService = customerService;
+        this.planService = planService;
+        this.projectScope = projectScope;
     }
 
     @PostMapping
@@ -55,6 +65,9 @@ public class SubscriptionController {
     public SubscriptionResponse create(@Valid @RequestBody CreateSubscriptionRequest request,
                                        HttpServletRequest http) {
         ActorHeaders.Actor actor = ActorHeaders.resolve(http, ActorType.USER);
+        // 고객·플랜이 모두 내 프로젝트 것이어야 한다(아니면 404). 빌링키는 서비스가 고객 소유인지 확인한다.
+        projectScope.assertOwns(customerService.get(request.customerId()).getProject(), "고객", request.customerId());
+        projectScope.assertOwns(planService.get(request.planId()).getProject(), "플랜", request.planId());
         Subscription subscription = lifecycleService.create(
                 new com.subflow.service.CreateSubscriptionCommand(request.customerId(), request.planId(),
                         request.billingKeyId(), request.quantity()),
@@ -64,11 +77,13 @@ public class SubscriptionController {
 
     @GetMapping("/{subscriptionId}")
     public SubscriptionResponse get(@PathVariable Long subscriptionId) {
+        owned(subscriptionId);
         return SubscriptionResponse.of(lifecycleService.get(subscriptionId));
     }
 
     @GetMapping
     public List<SubscriptionResponse> findByCustomer(@RequestParam Long customerId) {
+        projectScope.assertOwns(customerService.get(customerId).getProject(), "고객", customerId);
         return lifecycleService.findByCustomer(customerId).stream()
                 .map(SubscriptionResponse::of).toList();
     }
@@ -76,6 +91,7 @@ public class SubscriptionController {
     /** 당겨받기(즉시 갱신). 당일 중복 결제는 409 DUPLICATE_BILLING_ATTEMPT 로 차단된다. */
     @PostMapping("/{subscriptionId}/renew")
     public BillingOutcomeResponse renewNow(@PathVariable Long subscriptionId) {
+        owned(subscriptionId);
         return BillingOutcomeResponse.of(
                 billingExecutionService.renewNow(subscriptionId, Instant.now()));
     }
@@ -85,6 +101,7 @@ public class SubscriptionController {
                                                    @RequestParam BillingCycle billingCycle,
                                                    @RequestParam(required = false)
                                                    EffectiveMode effectiveMode) {
+        owned(subscriptionId);
         return CyclePreviewResponse.of(lifecycleService.previewCycleChange(
                 subscriptionId, billingCycle, effectiveMode, Instant.now()));
     }
@@ -93,6 +110,7 @@ public class SubscriptionController {
     public SubscriptionResponse changeCycle(@PathVariable Long subscriptionId,
                                             @Valid @RequestBody ChangeCycleRequest request,
                                             HttpServletRequest http) {
+        owned(subscriptionId);
         ActorHeaders.Actor actor = ActorHeaders.resolve(http, ActorType.USER);
         return SubscriptionResponse.of(lifecycleService.changeCycle(subscriptionId,
                 request.billingCycle(), request.effectiveMode(), request.reason(),
@@ -103,6 +121,8 @@ public class SubscriptionController {
     public SubscriptionResponse changePlan(@PathVariable Long subscriptionId,
                                            @Valid @RequestBody ChangePlanRequest request,
                                            HttpServletRequest http) {
+        owned(subscriptionId);
+        projectScope.assertOwns(planService.get(request.planId()).getProject(), "플랜", request.planId());
         ActorHeaders.Actor actor = ActorHeaders.resolve(http, ActorType.USER);
         return SubscriptionResponse.of(lifecycleService.changePlan(subscriptionId, request.planId(),
                 request.effectiveMode(), request.reason(), actor.type(), actor.id(), Instant.now()));
@@ -112,6 +132,7 @@ public class SubscriptionController {
     public SubscriptionResponse changeQuantity(@PathVariable Long subscriptionId,
                                                @Valid @RequestBody ChangeQuantityRequest request,
                                                HttpServletRequest http) {
+        owned(subscriptionId);
         ActorHeaders.Actor actor = ActorHeaders.resolve(http, ActorType.USER);
         return SubscriptionResponse.of(lifecycleService.changeQuantity(subscriptionId,
                 request.quantity(), request.effectiveMode(), request.reason(), actor.type(), actor.id()));
@@ -121,6 +142,7 @@ public class SubscriptionController {
     public SubscriptionResponse changeBillingDate(@PathVariable Long subscriptionId,
                                                   @Valid @RequestBody ChangeBillingDateRequest request,
                                                   HttpServletRequest http) {
+        owned(subscriptionId);
         ActorHeaders.Actor actor = ActorHeaders.resolve(http, ActorType.USER);
         return SubscriptionResponse.of(lifecycleService.changeBillingDate(subscriptionId,
                 request.anchorDay(), request.effectiveMode(), request.reason(),
@@ -131,6 +153,7 @@ public class SubscriptionController {
     public SubscriptionResponse cancel(@PathVariable Long subscriptionId,
                                        @RequestBody(required = false) CancelRequest request,
                                        HttpServletRequest http) {
+        owned(subscriptionId);
         ActorHeaders.Actor actor = ActorHeaders.resolve(http, ActorType.USER);
         CancelRequest effective = request == null ? new CancelRequest(null, true) : request;
         return SubscriptionResponse.of(lifecycleService.cancel(subscriptionId, effective.reason(),
@@ -140,6 +163,7 @@ public class SubscriptionController {
     /** 관리자 복구. 해지된 구독만 복구할 수 있다. */
     @PostMapping("/{subscriptionId}/restore")
     public SubscriptionResponse restore(@PathVariable Long subscriptionId, HttpServletRequest http) {
+        owned(subscriptionId);
         ActorHeaders.Actor actor = ActorHeaders.resolve(http, ActorType.ADMIN);
         return SubscriptionResponse.of(
                 lifecycleService.restore(subscriptionId, actor.type(), actor.id(), Instant.now()));
@@ -147,6 +171,7 @@ public class SubscriptionController {
 
     @GetMapping("/{subscriptionId}/history")
     public List<ChangeHistoryResponse> history(@PathVariable Long subscriptionId) {
+        owned(subscriptionId);
         return lifecycleService.histories(subscriptionId).stream()
                 .map(ChangeHistoryResponse::of).toList();
     }
@@ -154,7 +179,13 @@ public class SubscriptionController {
     /** 배치를 기다리지 않고 특정 구독을 직접 청구(운영 도구). 중복 가드는 그대로 적용된다. */
     @PostMapping("/{subscriptionId}/charge")
     public BillingOutcomeResponse charge(@PathVariable Long subscriptionId) {
+        owned(subscriptionId);
         return BillingOutcomeResponse.of(billingExecutionService.charge(
                 subscriptionId, BillingReason.SCHEDULED, Instant.now()));
+    }
+
+    /** 내 프로젝트의 구독인지 확인한다. 아니면 404(존재 여부도 알려 주지 않는다). */
+    private void owned(Long subscriptionId) {
+        projectScope.assertOwns(lifecycleService.get(subscriptionId).getProject(), "구독", subscriptionId);
     }
 }

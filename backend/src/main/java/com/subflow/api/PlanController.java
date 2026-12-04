@@ -21,19 +21,24 @@ import org.springframework.web.bind.annotation.RestController;
 public class PlanController {
 
     private final PlanService planService;
+    private final ProjectScope projectScope;
 
-    public PlanController(PlanService planService) {
+    public PlanController(PlanService planService, ProjectScope projectScope) {
         this.planService = planService;
+        this.projectScope = projectScope;
     }
 
     @GetMapping
     public List<PlanResponse> list(@RequestParam(defaultValue = "false") boolean includeInactive) {
-        return planService.findAll(includeInactive).stream().map(PlanResponse::of).toList();
+        Long projectId = projectScope.currentProjectId();
+        var plans = projectId == null ? planService.findAll(includeInactive)
+                : planService.findAllForProject(projectId, includeInactive);
+        return plans.stream().map(PlanResponse::of).toList();
     }
 
     @GetMapping("/{planId}")
     public PlanResponse get(@PathVariable Long planId) {
-        return PlanResponse.of(planService.get(planId));
+        return PlanResponse.of(owned(planId));
     }
 
     @PostMapping
@@ -41,17 +46,25 @@ public class PlanController {
     public PlanResponse create(@Valid @RequestBody CreatePlanRequest request) {
         return PlanResponse.of(planService.create(request.code(), request.name(), request.amount(),
                 request.currency(), request.billingCycle(), request.trialDays(), request.description(),
-                request.projectId()));
+                projectScope.resolveForCreate(request.projectId())));
     }
 
     /** 단종. 신규 구독·플랜 변경은 막히고, 기존 구독의 정기결제는 유지된다. */
     @PostMapping("/{planId}/deactivate")
     public PlanResponse deactivate(@PathVariable Long planId) {
+        owned(planId);
         return PlanResponse.of(planService.deactivate(planId));
     }
 
     @PostMapping("/{planId}/activate")
     public PlanResponse activate(@PathVariable Long planId) {
+        owned(planId);
         return PlanResponse.of(planService.activate(planId));
+    }
+
+    private com.subflow.domain.plan.Plan owned(Long planId) {
+        com.subflow.domain.plan.Plan plan = planService.get(planId);
+        projectScope.assertOwns(plan.getProject(), "플랜", planId);
+        return plan;
     }
 }

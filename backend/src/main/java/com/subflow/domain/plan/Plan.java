@@ -13,6 +13,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -32,7 +33,7 @@ import lombok.NoArgsConstructor;
  * 구독의 정기결제는 계속된다(고객이 산 상품을 일방적으로 끊지 않는다).
  */
 @Entity
-@Table(name = "plans")
+@Table(name = "plans", uniqueConstraints = @UniqueConstraint(name = "uk_plans_project_code", columnNames = {"project_id", "code"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Plan extends BaseTimeEntity {
@@ -51,7 +52,7 @@ public class Plan extends BaseTimeEntity {
     private Project project;
 
     /** 외부/운영에서 쓰는 상품 코드 (예: BASIC_MONTHLY). */
-    @Column(name = "code", nullable = false, length = 50, unique = true)
+    @Column(name = "code", nullable = false, length = 50)
     private String code;
 
     @Column(name = "name", nullable = false, length = 120)

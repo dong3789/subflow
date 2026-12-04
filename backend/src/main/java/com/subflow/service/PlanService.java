@@ -27,7 +27,10 @@ public class PlanService {
     @Transactional
     public Plan create(String code, String name, BigDecimal amount, String currency,
                        BillingCycle billingCycle, int trialDays, String description, Long projectId) {
-        if (planRepository.existsByCode(code)) {
+        boolean duplicated = projectId == null
+                ? planRepository.existsByCodeAndProjectIsNull(code)
+                : planRepository.existsByCodeAndProjectId(code, projectId);
+        if (duplicated) {
             throw BusinessException.conflict("PLAN_CODE_DUPLICATED", "이미 같은 코드의 플랜이 있습니다: " + code);
         }
         Project project = projectId == null ? null : projectRepository.findById(projectId)
@@ -39,6 +42,13 @@ public class PlanService {
     @Transactional(readOnly = true)
     public List<Plan> findAll(boolean includeInactive) {
         return includeInactive ? planRepository.findAll() : planRepository.findAllByActiveTrueOrderByAmountAsc();
+    }
+
+    /** 한 프로젝트의 플랜만 조회한다. */
+    @Transactional(readOnly = true)
+    public List<Plan> findAllForProject(Long projectId, boolean includeInactive) {
+        return includeInactive ? planRepository.findAllByProjectId(projectId)
+                : planRepository.findAllByProjectIdAndActiveTrueOrderByAmountAsc(projectId);
     }
 
     @Transactional(readOnly = true)
