@@ -14,6 +14,10 @@ java {
     }
 }
 
+// Spring Boot 3.4 가 관리하는 Testcontainers 1.20.x 는 최신 Docker(API 1.44 이상)와 통신하지 못해
+// CI runner 에서 "Docker 없음"으로 판단하고 테스트를 건너뛴다. 1.21.4 로 올린다.
+extra["testcontainers.version"] = "1.21.4"
+
 configurations {
     compileOnly {
         extendsFrom(configurations.annotationProcessor.get())
@@ -53,6 +57,11 @@ dependencies {
     // Test
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testRuntimeOnly("com.h2database:h2")
+
+    // 실제 PostgreSQL·Redis 로 Flyway 마이그레이션과 기동을 검증한다(Docker 가 없으면 건너뜀).
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:postgresql")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
