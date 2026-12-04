@@ -6,6 +6,7 @@ import java.time.Instant;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.util.HexFormat;
 
 /**
@@ -29,10 +30,13 @@ public final class WebhookSigner {
         return "t=" + epochSeconds + ",v1=" + signature;
     }
 
-    /** 서명을 검증한다. 허용 오차를 넘은 시각의 요청은 거부한다. */
+    /**
+     * 서명을 검증한다. 시크릿이 비어 있거나 헤더 형식이 틀리면 거부하고, 서명 시각이 현재와
+     * 허용 오차({@code tolerance}) 이상 벌어졌으면(과거·미래 모두) 거부한다. 서명 비교는 상수 시간이다.
+     */
     public static boolean verify(String secret, String signatureHeader, String body,
                                  Instant now, Duration tolerance) {
-        if (signatureHeader == null || secret == null) {
+        if (signatureHeader == null || secret == null || secret.isEmpty() || body == null) {
             return false;
         }
         Long timestamp = null;
@@ -42,21 +46,29 @@ public final class WebhookSigner {
             if (keyValue.length != 2) {
                 continue;
             }
-            if (keyValue[0].trim().equals("t")) {
-                timestamp = Long.parseLong(keyValue[1].trim());
-            } else if (keyValue[0].trim().equals("v1")) {
+            String name = keyValue[0].trim();
+            if (name.equals("t")) {
+                try {
+                    timestamp = Long.parseLong(keyValue[1].trim());
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+            } else if (name.equals("v1")) {
                 signature = keyValue[1].trim();
             }
         }
         if (timestamp == null || signature == null) {
             return false;
         }
-        Instant signedAt = Instant.ofEpochSecond(timestamp);
-        if (tolerance != null && signedAt.isBefore(now.minus(tolerance))) {
-            return false;
+        if (tolerance != null) {
+            Duration skew = Duration.between(Instant.ofEpochSecond(timestamp), now).abs();
+            if (skew.compareTo(tolerance) > 0) {
+                return false;
+            }
         }
         String expected = hmacHex(secret, timestamp + "." + body);
-        return constantTimeEquals(expected, signature);
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
+                signature.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String hmacHex(String secret, String message) {
@@ -67,16 +79,5 @@ public final class WebhookSigner {
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("웹훅 서명 생성에 실패했습니다.", e);
         }
-    }
-
-    private static boolean constantTimeEquals(String a, String b) {
-        if (a == null || b == null || a.length() != b.length()) {
-            return false;
-        }
-        int result = 0;
-        for (int i = 0; i < a.length(); i++) {
-            result |= a.charAt(i) ^ b.charAt(i);
-        }
-        return result == 0;
     }
 }

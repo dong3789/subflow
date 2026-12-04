@@ -78,8 +78,14 @@ subflow:
   pg:
     provider: mock
   webhook:
+    # 서명 시각과 현재 시각의 허용 오차(재전송 방지). 과거·미래 양쪽에 적용한다.
     timestamp-tolerance: 5m
     transport: http
+    # 들어오는 PG 웹훅 서명 검증. 기본 켜짐(로컬·테스트 프로파일에서만 끈다).
+    verify-signature: ${SUBFLOW_WEBHOOK_VERIFY_SIGNATURE:true}
+    # provider 별 시크릿은 환경 변수로만 넣는다: SUBFLOW_WEBHOOK_SECRETS_MOCK=... (키: provider 이름).
+    # 시크릿이 없는 provider 의 웹훅은 거부된다. 값을 이 파일에 적지 않는다.
+    secrets: {}
   scheduler:
     enabled: true
     billing-interval: PT60S

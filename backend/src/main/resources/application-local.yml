@@ -3,3 +3,5 @@
 subflow:
   api-key:
     required: false
+  webhook:
+    verify-signature: false

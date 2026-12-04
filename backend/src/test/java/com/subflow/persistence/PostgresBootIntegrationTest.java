@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import java.util.Map;
+import com.subflow.outbox.WebhookSigner;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +36,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "subflow.scheduler.enabled=false",
         "subflow.api-key.required=true",
-        "subflow.api-key.admin-key=it-admin-key-0123456789"
+        "subflow.api-key.admin-key=it-admin-key-0123456789",
+        "subflow.webhook.secrets.mock=pg-it-webhook-secret-0123456789"
 })
 class PostgresBootIntegrationTest {
 
@@ -168,6 +170,22 @@ class PostgresBootIntegrationTest {
         ResponseEntity<Map> response = rest.exchange(path, HttpMethod.POST, entity(body, headers), Map.class);
         assertThat(response.getStatusCode()).as("POST %s -> %s", path, response.getBody()).isEqualTo(expected);
         return response.getBody();
+    }
+
+    @Test
+    @DisplayName("웹훅은 API Key 없이 열려 있지만 서명이 없거나 틀리면 401, 올바른 서명은 통과한다")
+    void webhookSignatureEnforced() {
+        String body = "{\"eventId\":\"pg-it-evt-1\",\"eventType\":\"PAYMENT_REFUNDED\",\"pgTxId\":\"none\"}";
+        assertThat(exchange(HttpMethod.POST, "/api/v1/webhooks/mock", body, Map.of()).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange(HttpMethod.POST, "/api/v1/webhooks/mock", body,
+                Map.of(WebhookSigner.HEADER, WebhookSigner.sign("wrong", java.time.Instant.now(), body)))
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        ResponseEntity<String> signed = exchange(HttpMethod.POST, "/api/v1/webhooks/mock", body,
+                Map.of(WebhookSigner.HEADER,
+                        WebhookSigner.sign("pg-it-webhook-secret-0123456789", java.time.Instant.now(), body)));
+        assertThat(signed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(signed.getBody()).doesNotContain("pg-it-webhook-secret");
     }
 
     private ResponseEntity<String> exchange(HttpMethod method, String path, Object body,

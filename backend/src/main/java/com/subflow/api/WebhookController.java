@@ -5,13 +5,19 @@ import com.subflow.service.WebhookPayload;
 import com.subflow.service.WebhookProcessResult;
 import com.subflow.service.WebhookProcessStatus;
 import com.subflow.service.WebhookProcessingService;
-import jakarta.validation.Valid;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.subflow.common.error.BusinessException;
+import com.subflow.outbox.WebhookSigner;
+import com.subflow.service.WebhookSignatureVerifier;
+import jakarta.validation.Validator;
 import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -28,20 +34,52 @@ import org.springframework.web.bind.annotation.RestController;
 public class WebhookController {
 
     private final WebhookProcessingService webhookProcessingService;
+    private final WebhookSignatureVerifier signatureVerifier;
+    private final ObjectMapper objectMapper;
+    private final Validator validator;
 
-    public WebhookController(WebhookProcessingService webhookProcessingService) {
+    public WebhookController(WebhookProcessingService webhookProcessingService,
+                             WebhookSignatureVerifier signatureVerifier,
+                             ObjectMapper objectMapper, Validator validator) {
         this.webhookProcessingService = webhookProcessingService;
+        this.signatureVerifier = signatureVerifier;
+        this.objectMapper = objectMapper;
+        this.validator = validator;
     }
 
+    /**
+     * PG 웹훅 수신. 서명은 <b>받은 원본 본문 그대로</b> 검증해야 하므로 본문을 문자열로 받고,
+     * 서명이 맞은 뒤에 JSON 으로 해석한다(서명 전에는 본문을 신뢰하지 않는다).
+     */
     @PostMapping("/{provider}")
-    public ResponseEntity<WebhookResponse> receive(@PathVariable String provider,
-                                                   @Valid @RequestBody WebhookPayload payload) {
-        WebhookProcessResult result = webhookProcessingService.handle(provider, payload, Instant.now());
+    public ResponseEntity<WebhookResponse> receive(
+            @PathVariable String provider,
+            @RequestBody String rawBody,
+            @RequestHeader(name = WebhookSigner.HEADER, required = false) String signature) {
+        Instant now = Instant.now();
+        signatureVerifier.verify(provider, signature, rawBody, now);
+        WebhookPayload payload = parse(rawBody);
+
+        WebhookProcessResult result = webhookProcessingService.handle(provider, payload, now);
         WebhookResponse body = new WebhookResponse(result.status().name(), result.provider(),
                 result.eventId(), result.message(), result.subscriptionId());
         if (result.status() == WebhookProcessStatus.FAILED) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
         }
         return ResponseEntity.ok(body);
+    }
+
+    private WebhookPayload parse(String rawBody) {
+        WebhookPayload payload;
+        try {
+            payload = objectMapper.readValue(rawBody, WebhookPayload.class);
+        } catch (JsonProcessingException e) {
+            throw BusinessException.badRequest("INVALID_WEBHOOK_PAYLOAD", "웹훅 본문을 해석할 수 없습니다.");
+        }
+        if (payload == null || !validator.validate(payload).isEmpty()) {
+            throw BusinessException.badRequest("INVALID_WEBHOOK_PAYLOAD",
+                    "웹훅 본문에 eventId·eventType 이 필요합니다.");
+        }
+        return payload;
     }
 }
