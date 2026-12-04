@@ -47,7 +47,7 @@
 | 구분 | 선택 | 이유 |
 | --- | --- | --- |
 | 언어/런타임 | Java 21 | Records, 패턴 매칭, 가상 스레드로 도메인 코드를 짧고 안전하게 |
-| 프레임워크 | Spring Boot 3.4.7 | 트랜잭션·JPA·Actuator·검증의 표준 조합 |
+| 프레임워크 | Spring Boot 3.4.13 | 트랜잭션·JPA·Actuator·검증의 표준 조합 |
 | 빌드 | Gradle 8.14.3 (Kotlin DSL) + Wrapper | 재현 가능한 빌드, JDK 21 toolchain 고정 |
 | DB | PostgreSQL 16 | `JSONB`, 부분 유니크 인덱스, `timestamptz` |
 | 마이그레이션 | Flyway (`V1__init.sql`, `V2__core_engine_and_audit.sql`) | 스키마의 단일 출처. JPA는 `ddl-auto: validate`로만 검증 |
