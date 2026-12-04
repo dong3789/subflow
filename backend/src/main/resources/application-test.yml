@@ -51,6 +51,8 @@ subflow:
   api-key:
     required: false
     header-name: X-Api-Key
+    admin-key: ""
+    admin-header-name: X-Admin-Key
 
 logging:
   level:

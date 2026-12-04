@@ -17,7 +17,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param webhook   웹훅 서명·전송 정책
  * @param pg        PG 어댑터 선택
  * @param scheduler 배치 스케줄러 정책
- * @param apiKey    프로젝트 API Key 인증 정책
+ * @param apiKey    프로젝트 API Key·관리자 키 인증 정책
  */
 @ConfigurationProperties(prefix = "subflow")
 public record SubFlowProperties(
@@ -126,12 +126,34 @@ public record SubFlowProperties(
     }
 
     /**
-     * @param required   API Key 없이 들어온 요청을 거부할지
-     * @param headerName API Key 헤더 이름
+     * @param required        API Key 없이 들어온 요청을 거부할지. 기본값 true(로컬·테스트 프로파일에서만 끈다)
+     * @param headerName      프로젝트 API Key 헤더 이름
+     * @param adminKey        관리자 키 원문. 비어 있으면 관리자 API 는 아무도 통과하지 못한다
+     * @param adminHeaderName 관리자 키 헤더 이름
      */
-    public record ApiKey(boolean required, String headerName) {
+    public record ApiKey(boolean required, String headerName, String adminKey, String adminHeaderName) {
+
+        public ApiKey {
+            headerName = headerName != null && !headerName.isBlank() ? headerName : "X-Api-Key";
+            adminKey = adminKey != null ? adminKey : "";
+            adminHeaderName = adminHeaderName != null && !adminHeaderName.isBlank()
+                    ? adminHeaderName : "X-Admin-Key";
+        }
+
         static ApiKey defaults() {
-            return new ApiKey(false, "X-Api-Key");
+            return new ApiKey(true, "X-Api-Key", "", "X-Admin-Key");
+        }
+
+        public boolean adminKeyConfigured() {
+            return !adminKey.isBlank();
+        }
+
+        /** 관리자 키 원문이 로그·예외 메시지에 찍히지 않게 가린다. */
+        @Override
+        public String toString() {
+            return "ApiKey[required=" + required + ", headerName=" + headerName
+                    + ", adminKey=" + (adminKeyConfigured() ? "****" : "(unset)")
+                    + ", adminHeaderName=" + adminHeaderName + "]";
         }
     }
 }

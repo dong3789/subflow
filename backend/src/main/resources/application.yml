@@ -87,8 +87,13 @@ subflow:
     outbox-interval: PT10S
     cancellation-interval: PT5M
   api-key:
-    required: false
+    # 기본값은 인증 필수. 로컬 개발은 `local` 프로파일, 테스트는 `test` 프로파일에서만 끈다.
+    required: ${SUBFLOW_API_KEY_REQUIRED:true}
     header-name: X-Api-Key
+    # 관리자 API(/api/v1/admin, /api/v1/projects, /api/v1/mock-pg, actuator 지표) 전용 키.
+    # 비워 두면 관리자 API 는 아무도 쓸 수 없다. 운영에서는 환경 변수로만 주입한다.
+    admin-key: ${SUBFLOW_ADMIN_KEY:}
+    admin-header-name: X-Admin-Key
 
 logging:
   level:

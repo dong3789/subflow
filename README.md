@@ -206,7 +206,7 @@ PG 응답을 받은 그 자리에서 원장과 구독을 같은 트랜잭션으�
 | POST/GET | `/api/v1/projects` | 프로젝트 생성(API Key 1회 노출) |
 | GET/POST | `/api/v1/mock-pg/status` · `/scenario` · `/reset` | Mock PG 시나리오 제어 |
 
-행위자는 `X-Actor-Type`(USER/ADMIN/SYSTEM) · `X-Actor-Id` 헤더로 표기한다. 인증은 `X-Api-Key`(`subflow.api-key.required=true`).
+행위자는 `X-Actor-Type`(USER/ADMIN/SYSTEM) · `X-Actor-Id` 헤더로 표기한다. 인증은 기본으로 켜져 있다([인증과 관리자 키](#인증과-관리자-키) 참고).
 
 오류 응답은 모두 같은 형태다.
 
@@ -226,7 +226,7 @@ PG 응답을 받은 그 자리에서 원장과 구독을 같은 트랜잭션으�
 
 ```bash
 docker compose up -d          # PostgreSQL 16 + Redis 7
-cd backend && ./gradlew bootRun
+cd backend && SPRING_PROFILES_ACTIVE=local ./gradlew bootRun   # local 프로파일은 API Key 검사를 끈다
 curl http://localhost:8080/api/v1/health
 ```
 
@@ -255,6 +255,23 @@ curl -X POST localhost:8080/api/v1/mock-pg/scenario -H 'Content-Type: applicatio
 curl -X POST localhost:8080/api/v1/admin/billing/dunning
 ```
 
+### 인증과 관리자 키
+
+`subflow.api-key.required` 는 기본값이 **true** 다. 로컬 개발은 `SPRING_PROFILES_ACTIVE=local`, 테스트는 `test` 프로파일에서만 꺼진다.
+
+| 구분 | 경로 | 필요한 것 |
+| --- | --- | --- |
+| 공개 | `/api/v1/health`, `/api/v1/webhooks/**`, `/actuator/health` | 없음 |
+| 관리자 | `/api/v1/admin/**`, `/api/v1/projects/**`, `/api/v1/mock-pg/**`, 그 밖의 `/actuator/**` | `X-Admin-Key` (= `SUBFLOW_ADMIN_KEY`) |
+| 프로젝트 | 그 밖의 `/api/v1/**` | 프로젝트 `X-Api-Key` |
+
+- 키가 없거나 틀리면 `401 INVALID_API_KEY`, 유효한 프로젝트 키로 관리자 API를 부르면 `403 ADMIN_KEY_REQUIRED`.
+- 관리자 키가 설정되지 않으면 관리자 API는 아무도 통과하지 못한다. 운영에서는 환경 변수로만 넣는다.
+- 첫 프로젝트는 관리자 키로 `POST /api/v1/projects` 를 불러 만든다. API Key 원문은 그 응답에서 한 번만 보인다.
+- V2가 시드한 기본 프로젝트의 고정 키(`subflow-default-project-key`)는 `V3` 마이그레이션이 무효화한다.
+- 웹훅 수신은 아직 인증하지 않는다. 서명 검증은 실제 PG 연동(3단계)에서 붙인다.
+- Spring Security 대신 필터로 구현했다. 세션·사용자·CSRF가 없는 헤더 키 방식이라 필터 하나로 규칙이 다 표현된다.
+
 ---
 
 ## 설정
@@ -269,7 +286,8 @@ curl -X POST localhost:8080/api/v1/admin/billing/dunning
 | `subflow.outbox.max-retries` / `retry-backoff` | 5 / 30s | 웹훅 발행 재시도 |
 | `subflow.webhook.transport` | `http` | `http` / `noop` |
 | `subflow.scheduler.enabled` | true | 배치 스케줄러 on/off |
-| `subflow.api-key.required` | false | `X-Api-Key` 인증 강제 |
+| `subflow.api-key.required` | **true** | API Key·관리자 키 인증(`local`·`test` 프로파일에서만 false). 환경 변수 `SUBFLOW_API_KEY_REQUIRED` |
+| `subflow.api-key.admin-key` | (빈 값) | 관리자 키. 환경 변수 `SUBFLOW_ADMIN_KEY`. 비어 있으면 관리자 API는 아무도 못 쓴다 |
 | `subflow.pg.provider` | `mock` | PG 어댑터 |
 
 ---
