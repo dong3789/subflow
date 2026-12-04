@@ -199,7 +199,7 @@ PG 응답을 받은 그 자리에서 원장과 구독을 같은 트랜잭션으�
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| POST | `/api/v1/webhooks/{provider}` | PG 웹훅(멱등). 환불/취소 → 구독 자동 해지 |
+| POST | `/api/v1/webhooks/{provider}` | PG 웹훅(서명 검증·멱등). 환불/취소 → 구독 자동 해지 |
 | GET | `/api/v1/admin/summary` · `/audit-logs?limit=` | 현황·감사 로그 |
 | POST | `/api/v1/admin/billing/run` · `/billing/dunning` · `/subscriptions/apply-cancellations` | 배치 수동 실행 |
 | POST | `/api/v1/admin/reconciliation/run` · `/outbox/publish` | 정합성 점검 · Outbox 발행 |
@@ -271,8 +271,36 @@ curl -X POST localhost:8080/api/v1/admin/billing/dunning
 - V2가 시드한 기본 프로젝트의 고정 키(`subflow-default-project-key`)는 `V3` 마이그레이션이 무효화한다.
 - **프로젝트 격리**: 프로젝트 `X-Api-Key`로 인증된 요청은 자기 프로젝트의 플랜·고객·빌링키·구독(조회·변경·해지·청구)만 쓸 수 있고, 다른 프로젝트 리소스는 `404`다(존재 여부도 알려 주지 않는다). 요청 본문의 `projectId`는 무시하고 키의 프로젝트로 만든다.
 - 플랜 코드·고객 이메일·외부 고객 키의 유일성은 프로젝트 안에서만 적용된다(`V4`). 소속 프로젝트가 없는 기존(레거시) 행은 프로젝트 키로 보이지 않는다.
-- 웹훅 수신은 아직 인증하지 않는다. 서명 검증은 실제 PG 연동(3단계)에서 붙인다.
+- 웹훅 수신은 API Key 대신 **서명**으로 인증한다([웹훅 서명 검증](#웹훅-서명-검증)).
 - Spring Security 대신 필터로 구현했다. 세션·사용자·CSRF가 없는 헤더 키 방식이라 필터 하나로 규칙이 다 표현된다.
+
+### 웹훅 서명 검증
+
+들어오는 PG 웹훅(Mock PG 포함)은 HMAC-SHA256 서명을 검증한다. 나가는 웹훅(프로젝트 `webhook_url` 로 보내는 이벤트)도 같은 형식으로 서명한다.
+
+```
+X-SubFlow-Signature: t=<epoch 초>,v1=<hex(HMAC_SHA256(secret, "<t>.<원본 본문>"))>
+```
+
+- 서명은 받은 **원본 본문 그대로**에 대해 계산한다(JSON을 다시 직렬화하지 않는다). 서명이 맞은 뒤에만 본문을 해석한다.
+- `t` 가 현재 시각과 `subflow.webhook.timestamp-tolerance`(기본 5분) 넘게 벌어지면 과거·미래 모두 거부한다(재전송 방지). 같은 `eventId` 의 재전송은 기존대로 멱등 처리된다(`webhook_inbox`).
+- 서명 비교는 상수 시간(`MessageDigest.isEqual`)이다.
+- 시크릿은 provider 별로 환경 변수에서만 읽는다: `SUBFLOW_WEBHOOK_SECRETS_MOCK=...`, 나중에 `SUBFLOW_WEBHOOK_SECRETS_TOSS=...` 처럼 provider 이름을 붙인다. 코드·설정 파일에 값을 적지 않고, 로그·응답에도 나오지 않는다(`toString` 마스킹).
+- **시크릿이 없는 provider 는 거부한다(fail closed).** 서명이 없거나 틀리거나 오래된 요청은 모두 `401 INVALID_WEBHOOK_SIGNATURE` 하나로 답하고, 구체적 이유는 응답에 알리지 않는다(서버 로그에만 provider와 분류를 남긴다).
+- 서명이 맞아도 본문이 JSON 이 아니거나 `eventId`·`eventType` 이 없으면 `400 INVALID_WEBHOOK_PAYLOAD`.
+- `subflow.webhook.verify-signature` 는 기본 **true** 다. `local`·`test` 프로파일에서만 꺼진다(`SUBFLOW_WEBHOOK_VERIFY_SIGNATURE`).
+
+보내 보기(시크릿은 셸 변수로 주입, 명령 기록에 남기지 않도록 주의):
+
+```bash
+BODY='{"eventId":"evt-1","eventType":"PAYMENT_REFUNDED","pgTxId":"...","amount":9900,"reason":"환불"}'
+T=$(date +%s)
+SIG=$(printf '%s.%s' "$T" "$BODY" | openssl dgst -sha256 -hmac "$SUBFLOW_WEBHOOK_SECRETS_MOCK" -hex | sed 's/^.* //')
+curl -X POST localhost:8080/api/v1/webhooks/mock -H 'Content-Type: application/json' \
+  -H "X-SubFlow-Signature: t=$T,v1=$SIG" -d "$BODY"
+```
+
+> 나가는 웹훅은 프로젝트의 `webhook_secret` 으로 서명한다. 프로젝트 시크릿이 비어 있으면 서명을 누구나 만들 수 있으므로, 프로젝트를 만들 때 시크릿을 꼭 지정한다.
 
 ---
 
@@ -286,7 +314,10 @@ curl -X POST localhost:8080/api/v1/admin/billing/dunning
 | `subflow.billing.batch-size` | 200 | 배치 1회 처리 구독 수 |
 | `subflow.lock.provider` | `redis` | `redis`(Redisson) / `in-memory`(테스트·단일 인스턴스) |
 | `subflow.outbox.max-retries` / `retry-backoff` | 5 / 30s | 웹훅 발행 재시도 |
-| `subflow.webhook.transport` | `http` | `http` / `noop` |
+| `subflow.webhook.transport` | `http` | 나가는 웹훅 전송: `http` / `noop` |
+| `subflow.webhook.verify-signature` | **true** | 들어오는 PG 웹훅 서명 검증(`local`·`test` 프로파일에서만 false) |
+| `subflow.webhook.timestamp-tolerance` | 5m | 서명 시각 허용 오차(재전송 방지) |
+| `subflow.webhook.secrets.<provider>` | (없음) | provider 별 웹훅 시크릿. 환경 변수 `SUBFLOW_WEBHOOK_SECRETS_<PROVIDER>` |
 | `subflow.scheduler.enabled` | true | 배치 스케줄러 on/off |
 | `subflow.api-key.required` | **true** | API Key·관리자 키 인증(`local`·`test` 프로파일에서만 false). 환경 변수 `SUBFLOW_API_KEY_REQUIRED` |
 | `subflow.api-key.admin-key` | (빈 값) | 관리자 키. 환경 변수 `SUBFLOW_ADMIN_KEY`. 비어 있으면 관리자 API는 아무도 못 쓴다 |

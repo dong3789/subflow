@@ -46,6 +46,7 @@ subflow:
   webhook:
     timestamp-tolerance: 5m
     transport: http
+    verify-signature: false
   scheduler:
     enabled: false
   api-key:

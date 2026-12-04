@@ -1,6 +1,11 @@
 package com.subflow.config;
 
 import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -92,12 +97,44 @@ public record SubFlowProperties(
     }
 
     /**
-     * @param timestampTolerance 허용하는 PG 이벤트 시각 오차
-     * @param transport          {@code http} 또는 {@code noop}
+     * @param timestampTolerance 서명 시각과 현재 시각의 허용 오차(재전송 방지). 과거·미래 양쪽에 적용
+     * @param transport          나가는 웹훅 전송 방식: {@code http} 또는 {@code noop}
+     * @param verifySignature    들어오는 PG 웹훅의 서명 검증 여부. 기본 true(로컬·테스트 프로파일에서만 끈다)
+     * @param secrets            PG provider 별 웹훅 시크릿(키는 소문자 provider 이름). 환경 변수
+     *                           {@code SUBFLOW_WEBHOOK_SECRETS_<PROVIDER>} 로 주입한다. 없는 provider 는 거부된다
      */
-    public record Webhook(Duration timestampTolerance, String transport) {
+    public record Webhook(Duration timestampTolerance, String transport, boolean verifySignature,
+                          Map<String, String> secrets) {
+
+        public Webhook {
+            timestampTolerance = timestampTolerance != null ? timestampTolerance : Duration.ofMinutes(5);
+            transport = transport != null ? transport : "http";
+            Map<String, String> normalized = new LinkedHashMap<>();
+            if (secrets != null) {
+                secrets.forEach((provider, secret) -> {
+                    if (provider != null && secret != null && !secret.isBlank()) {
+                        normalized.put(provider.trim().toLowerCase(Locale.ROOT), secret);
+                    }
+                });
+            }
+            secrets = Collections.unmodifiableMap(normalized);
+        }
+
         static Webhook defaults() {
-            return new Webhook(Duration.ofMinutes(5), "http");
+            return new Webhook(Duration.ofMinutes(5), "http", true, Map.of());
+        }
+
+        /** provider 의 시크릿. 설정이 없으면 비어 있다. */
+        public Optional<String> secretFor(String provider) {
+            return provider == null ? Optional.empty()
+                    : Optional.ofNullable(secrets.get(provider.trim().toLowerCase(Locale.ROOT)));
+        }
+
+        /** 시크릿 값은 로그·예외 메시지에 찍히지 않게 provider 이름만 보여 준다. */
+        @Override
+        public String toString() {
+            return "Webhook[timestampTolerance=" + timestampTolerance + ", transport=" + transport
+                    + ", verifySignature=" + verifySignature + ", secretsConfiguredFor=" + secrets.keySet() + "]";
         }
     }
 
