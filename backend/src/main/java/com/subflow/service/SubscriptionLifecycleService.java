@@ -83,6 +83,10 @@ public class SubscriptionLifecycleService {
                     "단종된 플랜으로는 새 구독을 만들 수 없습니다: " + plan.getCode());
         }
 
+        if (command.resolvedQuantity() < 1) {
+            throw BusinessException.badRequest("INVALID_QUANTITY", "수량은 1 이상이어야 합니다: " + command.resolvedQuantity());
+        }
+
         BillingKey billingKey = null;
         if (command.billingKeyId() != null) {
             billingKey = billingKeyRepository.findById(command.billingKeyId())
@@ -91,6 +95,16 @@ public class SubscriptionLifecycleService {
                 throw BusinessException.badRequest("BILLING_KEY_MISMATCH",
                         "다른 고객의 빌링키는 사용할 수 없습니다.");
             }
+            if (!billingKey.getStatus().isUsable()) {
+                throw BusinessException.badRequest("BILLING_KEY_NOT_USABLE",
+                        "사용할 수 없는 빌링키입니다: status=" + billingKey.getStatus());
+            }
+        }
+
+        // 체험 기간이 없는 플랜은 첫 결제를 바로 해야 하므로 빌링키가 필요하다(도메인 규칙은 예외로도 막지만 API 는 400 으로 답한다).
+        if (billingKey == null && !plan.hasTrial()) {
+            throw BusinessException.badRequest("BILLING_KEY_REQUIRED",
+                    "체험 기간이 없는 플랜은 빌링키가 필요합니다. 고객에게 빌링키를 먼저 등록해 주세요: plan=" + plan.getCode());
         }
 
         Subscription subscription = Subscription.start(
