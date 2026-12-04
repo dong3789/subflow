@@ -1,0 +1,5 @@
+# 로컬 개발 프로파일: `SPRING_PROFILES_ACTIVE=local ./gradlew bootRun`
+# API Key·관리자 키 검사를 끈다. 공개 서버에서는 절대 쓰지 않는다.
+subflow:
+  api-key:
+    required: false
